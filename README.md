@@ -15,6 +15,7 @@ Some of these tools handle it fine. Others do not. The failures are confusing be
 1. **Diagnoses** — reads the current configuration of npm, conda, git and your build directory, and reports exactly which paths contain non-ASCII characters.
 2. **Fixes** — relocates the offending directories onto a pure-ASCII path (default `C:\tools`), with a dry-run mode so you see every change before it happens.
 3. **Verifies** — after applying a change it reads the value back from the tool and confirms it actually took effect, instead of assuming success.
+4. **Rolls back** — records the previous values in a small state file, so `-Rollback` can undo the most recent applied change in one command.
 
 It is designed to be conservative: read-only by default, dry-run first, refuse unsafe input, and fully reversible.
 
@@ -112,6 +113,15 @@ npm root -g
 
 Open a **new** terminal for PATH changes to take effect.
 
+### Step 5 — Roll back (optional)
+
+```bash
+python scripts/fix.py -Rollback
+python scripts/fix.py -Rollback -DryRun   # preview the restore first
+```
+
+`-Rollback` restores the values recorded before the most recent applied run: npm `prefix`/`cache`, any conda directories that were added, and the previous User PATH. The state lives in `~/.cn-path-fixer/last-run.json` and is deleted after a successful rollback.
+
 ## Options
 
 | Option | Values | Default | Description |
@@ -120,6 +130,7 @@ Open a **new** terminal for PATH changes to take effect.
 | `-Base` | any pure-ASCII path | `C:\tools` | Destination root. Non-ASCII bases are rejected with an error. |
 | `-DryRun` | flag | off | Print what would happen without changing anything. |
 | `-AddToPath` | flag | off | Append `<BASE>\npm` to the User PATH so globally installed CLIs resolve. |
+| `-Rollback` | flag | off | Restore the settings saved by the most recent applied run (combine with `-DryRun` to preview). |
 
 ## What it actually changes
 
@@ -144,22 +155,37 @@ conda config --add pkgs_dirs "<BASE>\conda-pkgs"
 Appends `<BASE>\npm` to the per-user `Path` value in the registry. The comparison is done on normalized
 paths, so running the script repeatedly will never add duplicate entries.
 
+**Rollback state** (writes `~/.cn-path-fixer/last-run.json`)
+
+Before changing anything, the previous settings are recorded there so `-Rollback` can restore them.
+It only contains tool settings (npm prefix/cache, conda dirs, the previous User PATH), never file contents.
+
 It does **not** uninstall anything, does not touch Node.js or Python themselves, and does not delete
 your old directories. Already-installed packages stay where they are; only *future* global installs
 go to the new location.
 
 ## Safety
 
-- **Dry-run first.** `-DryRun` shows every command before anything is written.
+- **Dry-run first.** `-DryRun` shows every command before anything is written, including the planned
+  User PATH change when `-AddToPath` is used.
 - **Refuses unsafe input.** A non-ASCII `-Base` is rejected immediately with a non-zero exit code.
-- **Verifies, not assumes.** Each setting is read back after being written. A failure is reported as
-  `ERROR`, never silently reported as success.
-- **Idempotent.** Re-running is safe; PATH entries are de-duplicated.
-- **Fully reversible.**
+- **Verifies, not assumes.** npm and conda settings are read back after being written. A failure is
+  reported as `ERROR` and makes the script exit non-zero, never silently reported as success.
+- **Idempotent.** Re-running is safe; PATH entries are de-duplicated case-insensitively.
+- **Fully reversible.** `-Rollback` restores the previous values saved in the state file
+  (preview with `-Rollback -DryRun`).
 
 ### Rolling back
 
-`~/.npmrc` is a plain text file. Either edit it directly, or run:
+```bash
+python scripts/fix.py -Rollback
+```
+
+This restores npm `prefix`/`cache`, removes only the conda directories that were added, and restores
+the previous User PATH. Only the most recent applied run is kept; delete
+`~/.cn-path-fixer/last-run.json` if you want to discard it.
+
+Manual alternative: `~/.npmrc` is a plain text file. Either edit it directly, or run:
 
 ```bash
 npm config set prefix "<your original prefix>"
@@ -179,9 +205,12 @@ cn-path-fixer/
 ├── .gitignore
 ├── scripts/
 │   ├── diagnose.py                 # Read-only diagnostic
-│   └── fix.py                      # Parameterized fix with dry-run
-└── references/
-    └── troubleshooting.md          # Per-tool error symptoms and causes
+│   └── fix.py                      # Parameterized fix with dry-run and rollback
+├── tests/
+│   └── test_fix.py                 # Dry-run / apply / rollback tests with fake npm & conda
+├── references/
+│   └── troubleshooting.md          # Per-tool error symptoms and causes
+└── .github/workflows/validate.yml  # CI: compile + CLI checks + tests
 ```
 
 ## Notes and gotchas
@@ -198,6 +227,8 @@ cn-path-fixer/
   This tool works around it by relocating tool data directories, which is what actually matters.
 - **Build/source directories** should still be placed on a pure-ASCII path (e.g. `C:\dev`). The
   diagnostic flags a non-ASCII current working directory as a build risk.
+- **Run the tests locally.** `python -m unittest discover -s tests -v` exercises dry-run, apply and
+  rollback against fake `npm.cmd` / `conda.cmd` shims without touching your real tool configuration.
 
 ## License
 

@@ -2,7 +2,9 @@
 """Read-only diagnostic: detect non-ASCII (e.g. Chinese) characters in the
 Windows user profile path and in the data directories used by npm, conda,
 git and cmake. Safe to run anytime - it only reads configuration."""
+import json
 import os
+import shutil
 import subprocess
 import sys
 
@@ -24,14 +26,20 @@ def _decode(b):
 
 def run(cmd):
     try:
-        r = subprocess.run(cmd, capture_output=True, shell=True, timeout=30)
+        r = subprocess.run(cmd, capture_output=True, timeout=30)
         return _decode(r.stdout).strip()
     except Exception:
         return None
 
 
 def which(tool):
-    return run(f"command -v {tool}") or run(f"where {tool}")
+    return shutil.which(tool)
+
+
+def tag(value):
+    if value is None:
+        return "[unknown]"
+    return "[NON-ASCII!]" if non_ascii(value) else "[ascii ok]"
 
 
 def main():
@@ -39,54 +47,57 @@ def main():
 
     profile = os.environ.get("USERPROFILE") or os.environ.get("HOME")
     print()
-    tag = "[NON-ASCII!]" if non_ascii(profile) else "[ascii ok]"
-    print(f"USERPROFILE : {profile}  {tag}")
+    print(f"USERPROFILE : {profile}  {tag(profile)}")
     home = os.environ.get("HOME")
     if home:
-        tag = "[NON-ASCII!]" if non_ascii(home) else "[ascii ok]"
-        print(f"HOME (git)  : {home}  {tag}")
+        print(f"HOME (git)  : {home}  {tag(home)}")
 
     print("\n--- npm ---")
-    if not which("npm"):
+    npm_exe = which("npm")
+    if not npm_exe:
         print("npm not found, skipped")
     else:
-        prefix = run("npm config get prefix")
-        cache = run("npm config get cache")
-        print(f"prefix : {prefix}  { '[NON-ASCII!]' if non_ascii(prefix) else '[ascii ok]'}")
-        print(f"cache  : {cache}  { '[NON-ASCII!]' if non_ascii(cache) else '[ascii ok]'}")
+        prefix = run([npm_exe, "config", "get", "prefix"])
+        cache = run([npm_exe, "config", "get", "cache"])
+        print(f"prefix : {prefix}  {tag(prefix)}")
+        print(f"cache  : {cache}  {tag(cache)}")
 
     print("\n--- conda ---")
-    if not which("conda"):
+    conda_exe = which("conda")
+    if not conda_exe:
         print("conda not found, skipped")
     else:
-        info = run("conda info --json")
+        info = run([conda_exe, "info", "--json"])
         try:
-            import json
             d = json.loads(info)
             for p in d.get("envs_dirs", []):
-                print(f"envs_dirs: {p}  { '[NON-ASCII!]' if non_ascii(p) else '[ascii ok]'}")
+                print(f"envs_dirs: {p}  {tag(p)}")
             for p in d.get("pkgs_dirs", []):
-                print(f"pkgs_dirs: {p}  { '[NON-ASCII!]' if non_ascii(p) else '[ascii ok]'}")
+                print(f"pkgs_dirs: {p}  {tag(p)}")
         except Exception:
             print("conda info parse failed")
 
     print("\n--- git ---")
-    if not which("git"):
+    git_exe = which("git")
+    if not git_exe:
         print("git not found, skipped")
     else:
-        sd = run("git config --global --get-all safe.directory")
+        sd = run([git_exe, "config", "--global", "--get-all", "safe.directory"])
         if sd:
-            print("safe.directory: " + sd.replace("\n", ", "))
+            for line in sd.splitlines():
+                line = line.strip()
+                if line:
+                    print(f"safe.directory: {line}  {tag(line)}")
         print("note: git tolerates Chinese paths better than npm/conda, but repos "
               "under a Chinese path may trigger 'dubious ownership'.")
 
     print("\n--- cmake / build dir ---")
-    if which("cmake"):
-        v = run("cmake --version")
+    cmake_exe = which("cmake")
+    if cmake_exe:
+        v = run([cmake_exe, "--version"])
         print("cmake: " + (v.splitlines()[0] if v else "?"))
     cwd = os.getcwd()
-    tag = "[NON-ASCII! build may fail]" if non_ascii(cwd) else "[ascii ok]"
-    print(f"current dir: {cwd}  {tag}")
+    print(f"current dir: {cwd}  {tag(cwd) if not non_ascii(cwd) else '[NON-ASCII! build may fail]'}")
     print("note: keep source/build trees in a pure-ASCII path (e.g. C:\\dev) "
           "to avoid toolchain encoding errors.")
 
