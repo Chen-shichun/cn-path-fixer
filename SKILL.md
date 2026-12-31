@@ -26,6 +26,10 @@ User PATH). Always follow this order:
 Never touch personal file directories (Desktop / Documents / Downloads / Home). This skill
 only relocates tool cache/package directories to an ASCII location chosen by the user.
 
+To undo an applied change, run `python scripts/fix.py -Rollback` (preview with `-DryRun`).
+The script records the previous npm/conda/PATH settings in `~/.cn-path-fixer/last-run.json`
+before changing anything, and exits non-zero when a write or readback check fails.
+
 ## Workflow
 
 ### Step 1 — Diagnose (read-only, safe to run anytime)
@@ -59,6 +63,11 @@ are found.
 ### Step 4 — Verify
 Re-run `diagnose.py` and confirm the affected paths now resolve to ASCII locations. Tell
 the user to open a new terminal so the changed config takes effect.
+
+If the user later asks to undo the change:
+```
+python scripts/fix.py -Rollback
+```
 
 ## Reference
 For a catalog of the specific error signatures each tool produces under a Chinese path and
